@@ -1,0 +1,79 @@
+# Single-node, production-shaped deployment of eSociety.
+#
+#   export JWT_SECRET="$(openssl rand -base64 48)"
+#   export PII_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+#   export ADMIN_PASSWORD='<strong first-admin password>'   # first boot only
+#   docker compose up -d --build
+#
+# The SQLite database and logs live on named volumes so containers can be
+# recreated or upgraded without losing data. By default the port is bound to
+# 127.0.0.1 — put a TLS-terminating reverse proxy / load balancer in front.
+services:
+  esociety:
+    build:
+      context: .
+    image: esociety-finance:1.0.0
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-4000}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_PATH: /app/data/esociety.db
+      LOG_DIR: /app/logs
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET to at least 32 random characters}"
+      PII_ENCRYPTION_KEY: "${PII_ENCRYPTION_KEY:?Set PII_ENCRYPTION_KEY to a base64-encoded 32-byte key}"
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # First boot: bootstrap one admin (production never seeds demo data by default).
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_FULL_NAME: ${ADMIN_FULL_NAME:-Society Administrator}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@esociety.local}
+      # Reminder scheduler (Asia/Kolkata). Startup catch-up makes restarts safe.
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      REMINDER_CRON: ${REMINDER_CRON:-0 8 * * *}
+      # Email: console | smtp
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-console}
+      MAIL_FROM: "${MAIL_FROM:-eSociety <no-reply@esociety.local>}"
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      # Monitoring scrape token for /metrics (strongly recommended in production).
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-1500}
+      LOGIN_RATE_LIMIT_MAX: ${LOGIN_RATE_LIMIT_MAX:-10}
+    volumes:
+      - esociety-data:/app/data
+      - esociety-logs:/app/logs
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  esociety-data:
+  esociety-logs:
